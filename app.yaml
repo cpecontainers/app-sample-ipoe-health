@@ -30,6 +30,8 @@ spec:
     # optional: one feature is unavailable without it, named in "without".
     - feature: host-network
       level: required
+    - feature: packet-socket
+      level: required
     - feature: usp-broker
       level: optional
       without: Nothing is published. State changes are printed to stdout only.

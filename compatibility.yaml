@@ -1,0 +1,50 @@
+# Where ipoe-health has been run, one record per firmware build.
+# The cpecontainers catalogue reads this file from the default branch.
+apiVersion: cpecontainers.io/v1alpha1
+kind: CompatibilityRecords
+records:
+  - appVersion: 0.1.0
+    date: 2026-12-13
+    firmware:
+      name: RDK-B
+      version: 2026Q1
+      build: rdk-generic-broadband-image-armefi64-rdk-broadband-20261210003214
+      architecture: arm64
+      target: emulated
+    executionEnvironment: default (dsm, Dobby)
+    evidence:
+      tier: reproduced
+      harness: https://github.com/ispx-limited/cpe-labs
+      procedure: https://github.com/cpecontainers/app-template/blob/main/docs/testing.md
+    result: pass
+    measured:
+      # Resident memory, read to the nearest kilobyte.
+      memoryBytes: 464000
+    checks:
+      - name: install
+        result: pass
+        note: Installed by InstallDU() from a bundle made by rdkb/bundle.sh, sharing the gateway's network with CAP_NET_RAW.
+      - name: host-network
+        result: pass
+        note: Found the WAN interface, its lease and the upstream router from the gateway's own routes.
+      - name: packet-socket
+        result: pass
+        note: Sent and received the probe on the WAN interface, which was on a QinQ access circuit of osvbng.
+      - name: reflection
+        result: pass
+        note: osvbng routed every probe back, 1.4 to 2.8 ms round trip, with no change to it.
+      - name: usp-broker
+        result: pass
+        note: Registered its object; the gateway's agent served a Get, a Set of Interval took effect, a value out of range was refused with 7012.
+      - name: failure
+        result: pass
+        note: With the session cleared on osvbng, Down after three lost probes, 9 seconds after the clear at a 10 second interval and 2 second retry.
+      - name: renew
+        result: pass
+        note: Set Device.DHCPv4.Client.1.Renew to true, after the gateway refused Renew() as not in its schema. osvbng had the session again 3 seconds later.
+      - name: recovery
+        result: pass
+        note: Probes returned 6 seconds after the renew and the status was Up 3 seconds after that.
+      - name: uninstall
+        result: pass
+        note: The process stopped.

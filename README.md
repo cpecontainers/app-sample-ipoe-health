@@ -1,162 +1,220 @@
-# app-template
+# app-sample-ipoe-health
 
-A starting point for an app that runs on a broadband gateway.
+A sample app from [cpecontainers](https://github.com/cpecontainers):
+IPoE session health checks from the gateway, as
+[draft-patterson-intarea-ipoe-health-05](https://datatracker.ietf.org/doc/html/draft-patterson-intarea-ipoe-health-05)
+describes them.
 
-It holds everything around the app and almost no app: a static build
-for three architectures, an image that contains only the binary, a size
-budget that CI enforces, signed releases, a manifest, and a procedure
-for proving an install on real gateway firmware. The code is a
-heartbeat of about a hundred lines, there so that all of that can be
-seen working before the first line of a real app is written.
+PPPoE has LCP echo: when the BNG stops answering, the gateway notices
+and reconnects. IPoE has nothing like it. If a BNG restarts, or a
+subscriber's session is cleared, the gateway keeps its DHCP lease and
+carries on as if nothing happened until the lease runs out, which can
+be hours. This app closes that gap from the gateway, without changing
+the gateway's DHCP client:
 
-[app-sample-probe](https://github.com/cpecontainers/app-sample-probe) is an app built from
-this template.
+- It sends the draft's probe: a small UDP packet addressed to the
+  gateway's own leased address, sent to the upstream router's MAC. The
+  BNG routes it back like any packet for that address, without looking
+  inside, so the BNG needs no state and no configuration for it.
+- It follows the draft's timers and startup rules (sections 3.1 and
+  3.2).
+- When the session is found dead it can ask the gateway's own DHCP
+  client to renew, through the gateway's data model, and the session
+  comes back.
+- It publishes its state and events as a USP Service, so the ISP sees
+  every line's health from its ACS.
 
-## The space an app gets
+It is built from the
+[cpecontainers app template](https://github.com/cpecontainers/app-template),
+on the [usp](https://github.com/cpecontainers/usp) library.
 
-A gateway is a networking appliance with a little room left over. Plan
-for an app container of about 16 MB of memory and a few megabytes of
-disk for everything in it; some gateways give no more. The gateway's
-total memory is not the number that matters.
+## Seen working against osvbng
 
-The heartbeat, measured, is the floor an app starts from:
+On the RDK-B 2026Q1 reference image, emulated in the
+[cpe-labs](https://github.com/ispx-limited/cpe-labs) harness, with its
+WAN on a QinQ access circuit of
+[osvbng](https://github.com/veesix-networks/osvbng) and the app
+installed from its bundle with a 10 second interval, a 2 second retry
+interval and renewing on:
 
-| | |
+| Time | What happened |
 |---|---|
-| Binary, armv7 | 364 KB |
-| Binary, aarch64 | 351 KB |
-| Binary, x86_64 and the image | 380 KB |
-| Resident memory, running on prplOS 5.2.1 | 344 KB |
-| Processes and threads | 1 |
-| Writes to storage | none |
+| 0 s | The subscriber's session cleared on osvbng: `osvbng clear circuit ac-1` |
+| 5 s | The next probe lost. Status `Failing` |
+| 9 s | Three lost in a row. Status `Down`, `Failed!` sent, `Device.DHCPv4.Client.1.Renew` set |
+| 12 s | osvbng has the session again, with the same address |
+| 15 s | Probes come back. `Recovered!` sent, status `Starting` |
+| 18 s | Three back in a row. Status `Up` |
 
-Three choices keep an app near it:
+Without the app the gateway would have kept a lease osvbng no longer
+knew about until the lease ran out. The round trip through osvbng was
+1.4 to 2 ms, and osvbng reflected the probes with no change to it.
 
-- **One static binary in an empty image.** No shell, no libc, no base
-  layer. What the image holds is what the gateway stores and loads.
-- **No TLS library.** One is about a megabyte. The heartbeat reports
-  over plain HTTP; add TLS when the app needs it and state what it
-  cost.
-- **Bounded everything.** A fixed number of sockets and buffers, totals
-  and not samples, nothing kept that grows.
-
-## Run it
-
-```bash
-cargo run -- --once
-APP_INTERVAL_SECONDS=5 APP_COLLECTOR_URL=http://collector.example/reports cargo run
-```
-
-Settings are environment variables, because that is the one channel
-every software module runtime gives an app at install.
+## Settings
 
 | Variable | Sets | Default |
 |---|---|---|
-| `APP_INTERVAL_SECONDS` | Time between heartbeats | 60 |
-| `APP_COLLECTOR_URL` | `http://` URL each heartbeat is posted to | none |
+| `IPOE_HEALTH_INTERVAL_SECONDS` | The draft's Interval: time between probes while the session is up | 120 |
+| `IPOE_HEALTH_RETRY_SECONDS` | The draft's Retry Interval: time between probes while starting or after a loss | 10 |
+| `IPOE_HEALTH_LIMIT` | The draft's Limit: probes in a row that decide up or down | 3 |
+| `IPOE_HEALTH_RENEW` | `1` to renew the lease when the session is found dead | off |
+| `IPOE_HEALTH_TIMEOUT_MS` | How long a probe is waited for | 1000 |
+| `IPOE_HEALTH_PORT` | UDP port of the probe | 3785 |
+| `IPOE_HEALTH_INTERFACE` | The WAN interface | the interface of the IPv4 default route |
+| `IPOE_HEALTH_CLIENT_SOCKET` | The Broker's socket for clients, to renew | `/var/run/usp/broker_agent_path`, then `/run/usp/broker_agent_path` |
+| `IPOE_HEALTH_SERVICE_SOCKET` | The Broker's socket for Services, to publish | `/var/run/usp/broker_controller_path`, then `/run/usp/broker_controller_path` |
 
-Each heartbeat is one line on stdout and, with a collector, one POST:
+The draft lets a client be configured statically (section 3.1), which
+is what these are. Its DHCP option, which would let the BNG set them,
+is not read.
 
-```json
-{"app":"app","version":"0.0.0","time":1796938963,"count":1}
+## The object
+
+`Device.X_CPECONTAINERS-IO_IPoEHealth.`
+
+| Parameter | Type | Access | |
+|---|---|---|---|
+| `Interval` | unsignedInt | read and write | As the setting, 1 to 86400 |
+| `RetryInterval` | unsignedInt | read and write | As the setting, 1 to 3600 |
+| `Limit` | unsignedInt | read and write | As the setting, 1 to 255 |
+| `Renew` | boolean | read and write | As the setting |
+| `Status` | string | read | `Starting`, `Up`, `Failing`, `Down` or `Unusable` |
+| `Interface` | string | read | The WAN interface checked |
+| `IPAddress` | string | read | The leased address the probes are sent to |
+| `Router` | string | read | The upstream router |
+| `ConsecutiveFailures` | unsignedInt | read | Probes lost in a row |
+| `ProbesSent` | unsignedInt | read | Since start |
+| `ProbesReturned` | unsignedInt | read | Since start |
+| `LastRoundTrip` | unsignedInt | read | Microseconds, of the last probe that came back |
+| `Failures` | unsignedInt | read | Times the session was found dead |
+| `Renews` | unsignedInt | read | Renews asked of the gateway's DHCP client |
+
+| Event | Arguments | |
+|---|---|---|
+| `Failed!` | `IPAddress`, `ConsecutiveFailures` | The session was found dead |
+| `Recovered!` | `IPAddress`, `DownSeconds` | A probe came back after a failure |
+| `Unusable!` | `IPAddress` | The first `Limit` probes were all lost |
+
+A Set of any setting starts checking again from `Starting`.
+
+## How it decides
+
+Checks start at the retry interval. After `Limit` successes in a row
+the session is `Up` and checks slow to the interval. One lost probe
+makes it `Failing` and checks go back to the retry interval; `Limit`
+lost in a row makes it `Down`, and that is when it renews.
+
+If the very first `Limit` probes are all lost, the upstream router is
+taken not to reflect them: the status is `Unusable`, no more are sent,
+and nothing is renewed. That stops a BNG that does not reflect from
+causing a renew every few seconds. A Set of any setting starts again,
+for when the BNG is changed to reflect them.
+
+The draft does not say what happens after a failure has been acted on.
+Here checking carries on at the retry interval while the session is
+down, the first probe back counts as recovery, and only the first start
+can end in `Unusable`: an outage longer than `Limit` probes is never
+mistaken for a BNG that does not reflect.
+
+## The renew
+
+On a failure, with renewing on, the app finds the gateway's DHCPv4
+client that holds the leased address in `Device.DHCPv4.Client.` and
+runs its `Renew()` command. Data models before TR-181 2.12 have
+`Renew` as a boolean parameter instead, as RDK-B 2026Q1 does, and then
+it sets that to true. The gateway's DHCP client does the rest, and a
+renew the BNG refuses ends, as DHCP always does, in a new discovery.
+
+The draft's other recovery, a RELEASE before rediscovering (its Release
+flag), is not offered: TR-181 has no standard way to ask for it.
+
+## What the gateway has to give it
+
+- **The gateway's own network** and **a packet socket** on it
+  (CAP_NET_RAW). The probe has to leave by the WAN interface with the
+  gateway's address, and an ordinary socket cannot send a packet for a
+  local address out of an interface, or receive one that comes back
+  with a local source: the kernel keeps the first to itself and drops
+  the second as a martian.
+- **The Broker's sockets**, to publish the object and to renew.
+
+## Install
+
+### On RDK-B
+
+The release's `ipoe-health-rdkb-arm64.tar` and
+`ipoe-health-rdkb-armv7.tar` are bundles that share the gateway's
+network, grant CAP_NET_RAW and bind in the Broker's sockets. They work
+as they are, with the draft's timers and renewing off. To change a
+setting, make a bundle around the released binary with
+[`rdkb/bundle.sh`](rdkb/bundle.sh), which needs `jq`:
+
+```bash
+rdkb/bundle.sh ipoe-health-aarch64-unknown-linux-musl arm64 ipoe-health.tar \
+  IPOE_HEALTH_RENEW=1
 ```
 
-On a gateway stdout usually goes nowhere, so the POST is the only sign
-of life anyone outside can see. An app needs one.
+Serve it from a host whose name has a dot in it, then:
 
-## Start an app from it
+```
+Device.SoftwareModules.InstallDU(
+  URL="http://<host>/ipoe-health.tar",
+  UUID="<a UUID>",
+  ExecutionEnvRef="default")
+```
 
-Use this repository as a template, then:
+### On prplOS and OpenWrt
 
-1. Rename `app`: the package in `Cargo.toml`, the binary in
-   `Dockerfile`, `.github/workflows/release-please.yml`,
-   `.github/workflows/ci.yml` and `rdkb/config.json`, and the name in
-   `app.yaml`.
-2. Replace `src/main.rs` with the app. `src/report.rs`, the HTTP POST,
-   is worth keeping. Keep the settings in the environment, and report
-   what the container could not do instead of failing quietly.
-3. Give `rdkb/config.json` what the app needs on RDK-B: its settings
-   and their defaults in `env`, and the mounts. It shares the gateway's
-   network and resolver as it stands; a USP Service also needs the
-   Broker's sockets, `/var/run/usp`, bound in.
-4. Set the app's size budget in `app.yaml` and
-   `.github/workflows/ci.yml`. Raise it deliberately, with the reason.
-5. Run the procedure in [docs/testing.md](docs/testing.md) and keep
-   what it showed.
+Not yet. Both run apps in a network of their own, behind the gateway,
+and a probe from there would test the gateway's routing, not the WAN.
+TR-181 2.22's `NetworkConfig.ShareParentNetwork` asks for the gateway's
+network at install; neither has run with it here.
 
-Name the repository for what it is. In the cpecontainers organisation a
-sample app is `app-sample-<name>` and a maintained app is
-`app-<name>`; `app-template` is this repository and no app takes that
-name. The image is published under the repository's name, so the two
-never differ. Repositories elsewhere are named as their owners like.
+## Footprint
 
-`app.yaml` says what the app is, what it ships and what it needs from a
-gateway. List what it needs under `spec.requires`, by the names in the
-index's [features.yaml](https://github.com/cpecontainers/index/blob/main/features.yaml),
-each as required or optional, with what the app does without it. The
-catalogue shows each with its description, and
-[cpecontainers.io/features](https://cpecontainers.io/features/) lists
-them all with how a gateway provides each. A need no name covers is
-added there by pull request, not invented in one app.
+| | |
+|---|---|
+| Binary, armv7 | 458 KB |
+| Binary, aarch64 | 446 KB |
+| Binary, x86_64 and the image | 492 KB |
+| Resident memory, running on RDK-B 2026Q1 | 464 KB |
+| Threads | 2: the prober and the Broker connection |
+| Writes to storage | none |
+| On the wire | One 48-byte IPv4 packet each way per probe |
 
-[docs/gateways.md](docs/gateways.md) is what a gateway gives an app and
-what it withholds without saying so. Read it before the first install:
-on each firmware it describes, a mistake can end with the app reported
-as running and doing nothing.
+CI fails a binary over 1 MB.
 
 ## Releases
 
-Merging the Release PR tags the version and publishes, from the release
-workflow: static binaries for armv7, aarch64 and x86_64 with
-`SHA256SUMS` and a build provenance attestation each, and an image for
-the same three architectures at `ghcr.io/<owner>/<repo>:<version>`,
-signed with cosign's keyless signing. `image.txt` on the release gives
-the image by digest.
+Each release publishes static binaries for armv7, aarch64 and x86_64
+with `SHA256SUMS` and a build provenance attestation each, and an image
+for the same architectures at
+`ghcr.io/cpecontainers/app-sample-ipoe-health:<version>`, signed with
+cosign's keyless signing. `image.txt` on the release gives the image by
+digest.
 
 Each architecture's image is also tagged by itself, `<version>-amd64`,
-`<version>-arm64` and `<version>-armv7`, for gateways whose puller
-cannot read a multi-architecture image. `images-by-architecture.txt` on
-the release lists them by digest, and each is signed.
+`<version>-arm64` and `<version>-armv7`. `images-by-architecture.txt`
+on the release lists them by digest, and each is signed.
 
-Two settings belong to the repository's owner:
-
-- The Release PR is opened by the workflow. Allow it under Settings,
-  Actions, General, "Allow GitHub Actions to create and approve pull
-  requests", for the organisation and the repository. Without it the
-  release workflow fails on its first run.
-- A new package on `ghcr.io` starts private. Make it public in the
-  package's settings after the first release.
-
-RDK-B pulls no image. Its software module manager fetches a tar of an
-OCI bundle over HTTP and runs it with Dobby, so each release also
-carries `<name>-rdkb-arm64.tar` and `<name>-rdkb-armv7.tar`, around the
-same binaries and in the same sums and attestations. An install passes
-an app no settings on RDK-B; they are in the bundle. To change one,
-make a bundle around the released binary:
-
-```bash
-rdkb/bundle.sh app-aarch64-unknown-linux-musl arm64 app.tar \
-  APP_COLLECTOR_URL=http://collector.example/reports
-```
-
-Serve it over HTTP from a host whose name has a dot in it, and install
-it by URL with `ExecutionEnvRef="default"`.
-
-No gateway we know of checks a signature at install. The signatures are
-for whoever serves the package to the gateway to check first.
-
-This repository publishes no releases of its own; its release workflow
-is switched off here and runs in the repositories made from it.
+Each release also carries `ipoe-health-rdkb-arm64.tar` and
+`ipoe-health-rdkb-armv7.tar`, for RDK-B, which pulls no image: OCI
+bundles around the same binaries, in the same `SHA256SUMS` and
+attestations.
 
 ## Limitations
 
-- `http://` collectors only, and no credentials.
-- Settings are read at start. Changing one is a reinstall or a restart.
-- The heartbeat has run on prplOS 5.2.1 (x86-64, emulated) and, from
-  its bundles, on RDK-B 2026Q1 (64-bit Arm, emulated). The gateway
-  notes also cover OpenWrt, from runs of
-  [app-sample-probe](https://github.com/cpecontainers/app-sample-probe). Nothing here says
-  anything runs on other firmware, or on hardware.
-- The RDK-B bundles have run on the 64-bit Arm reference image only,
-  the armv7 one as a 32-bit process on its 64-bit kernel. Neither has
-  run on a 32-bit gateway.
+- IPv4 only. The draft also covers DHCPv6 leases.
+- The draft's DHCP option is not read; the timers are set here.
+- The probe's UDP port is the BFD Echo port, 3785: the draft says the
+  probe is "similar in format to a BFD Echo packet" and names no port.
+- The draft's Release flag is not offered, as above.
+- Run on RDK-B 2026Q1 only, emulated, against osvbng. Not on prplOS,
+  OpenWrt or hardware, and not through a reboot, after which RDK-B
+  leaves an app stopped until it is set `Active`.
+- RDK-B 2026Q1 logs each returning probe as a martian source in the
+  kernel log: two lines a probe, so every two minutes at the default
+  interval.
+- One lease, on one interface. A gateway with several WAN leases needs
+  an install for each, with `IPOE_HEALTH_INTERFACE`.
+- The armv7 RDK-B bundle has not been run.

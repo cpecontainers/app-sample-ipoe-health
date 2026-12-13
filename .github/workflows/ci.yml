@@ -41,6 +41,6 @@ jobs:
           done
       - name: RDK-B bundles
         run: |
-          rdkb/bundle.sh out/app-aarch64-unknown-linux-musl arm64 app-rdkb-arm64.tar
-          rdkb/bundle.sh out/app-armv7-unknown-linux-musleabihf arm app-rdkb-armv7.tar
-          tar -tvf app-rdkb-arm64.tar
+          rdkb/bundle.sh out/ipoe-health-aarch64-unknown-linux-musl arm64 ipoe-health-rdkb-arm64.tar
+          rdkb/bundle.sh out/ipoe-health-armv7-unknown-linux-musleabihf arm ipoe-health-rdkb-armv7.tar
+          tar -tvf ipoe-health-rdkb-arm64.tar

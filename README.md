@@ -176,6 +176,7 @@ network at install; neither has run with it here.
 |---|---|
 | Binary, armv7 | 458 KB |
 | Binary, aarch64 | 446 KB |
+| Binary, mips64 | 650 KB |
 | Binary, x86_64 and the image | 492 KB |
 | Resident memory, running on RDK-B 2026Q1 | 464 KB |
 | Threads | 2: the prober and the Broker connection |
@@ -186,7 +187,7 @@ CI fails a binary over 1 MB.
 
 ## Releases
 
-Each release publishes static binaries for armv7, aarch64 and x86_64
+Each release publishes static binaries for armv7, aarch64, x86_64 and mips64
 with `SHA256SUMS` and a build provenance attestation each, and an image
 for the same architectures at
 `ghcr.io/cpecontainers/app-sample-ipoe-health:<version>`, signed with
@@ -194,7 +195,7 @@ cosign's keyless signing. `image.txt` on the release gives the image by
 digest.
 
 Each architecture's image is also tagged by itself, `<version>-amd64`,
-`<version>-arm64` and `<version>-armv7`. `images-by-architecture.txt`
+`<version>-arm64`, `<version>-armv7` and `<version>-mips64`. `images-by-architecture.txt`
 on the release lists them by digest, and each is signed.
 
 Each release also carries `ipoe-health-rdkb-arm64.tar` and

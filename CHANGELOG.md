@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/cpecontainers/app-sample-ipoe-health/compare/v0.1.1...v0.2.0) (2026-12-16)
+
+
+### Added
+
+* a linux/mips64 build, for big-endian Octeon gateways ([#5](https://github.com/cpecontainers/app-sample-ipoe-health/issues/5)) ([8bb55e7](https://github.com/cpecontainers/app-sample-ipoe-health/commit/8bb55e74d4fef7d2f854f5b1fdb85059ea1502a0))
+
 ## [0.1.1](https://github.com/cpecontainers/app-sample-ipoe-health/compare/v0.1.0...v0.1.1) (2026-12-13)
 
 

@@ -164,13 +164,16 @@ fn renew(socket: Option<&str>, w: &wan::Wan) -> Result<String, String> {
     }
 }
 
+/// Sends a USP event with its arguments.
+type Emit<'a> = dyn Fn(&str, &[(&str, String)]) + 'a;
+
 /// Acts on what one probe changed: a line on stdout, a USP event, and a
 /// renew when the session is found dead and renewing is on.
 fn announce(
     event: Event,
     w: &wan::Wan,
     state: &Mutex<State>,
-    service: &usp::service::Service<State>,
+    event_out: &Emit<'_>,
     client_socket: Option<&str>,
 ) {
     let addr = w.address.to_string();
@@ -178,7 +181,7 @@ fn announce(
         Event::Up => println!("{}", line("up", w, "")),
         Event::Unusable => {
             println!("{}", line("unusable", w, ""));
-            service.event("Unusable!", &[("IPAddress", addr)]);
+            event_out("Unusable!", &[("IPAddress", addr)]);
         }
         Event::Failed => {
             let (failures, renew_on) = {
@@ -189,7 +192,7 @@ fn announce(
                 "{}",
                 line("failed", w, &format!(r#","consecutive":{failures}"#))
             );
-            service.event(
+            event_out(
                 "Failed!",
                 &[
                     ("IPAddress", addr),
@@ -212,7 +215,7 @@ fn announce(
                 "{}",
                 line("recovered", w, &format!(r#","down_seconds":{secs}"#))
             );
-            service.event(
+            event_out(
                 "Recovered!",
                 &[("IPAddress", addr), ("DownSeconds", secs.to_string())],
             );
@@ -221,6 +224,9 @@ fn announce(
 }
 
 fn main() {
+    // The app is its container's first process, which gets no stop
+    // signal unless it asks: without this a stop waits for the kill.
+    usp::stop::exit_on_signal();
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let number = |name: &str, default: u64, lo: u64, hi: u64| match env(name) {
         None => default,
@@ -316,7 +322,13 @@ fn main() {
                     ev
                 };
                 if let Some(ev) = event {
-                    announce(ev, &w, &state, &service, client_socket.as_deref());
+                    announce(
+                        ev,
+                        &w,
+                        &state,
+                        &|name, args| service.event(name, args),
+                        client_socket.as_deref(),
+                    );
                 }
             }
         }

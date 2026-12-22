@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/cpecontainers/app-sample-ipoe-health/compare/v0.2.0...v0.2.1) (2026-12-22)
+
+
+### Fixed
+
+* stop when the gateway stops the app, on every runtime ([#7](https://github.com/cpecontainers/app-sample-ipoe-health/issues/7)) ([92d1881](https://github.com/cpecontainers/app-sample-ipoe-health/commit/92d1881ac2917285894b168daff5b2faad505def))
+
 ## [0.2.0](https://github.com/cpecontainers/app-sample-ipoe-health/compare/v0.1.1...v0.2.0) (2026-12-16)
 
 
